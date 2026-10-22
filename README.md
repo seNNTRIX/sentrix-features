@@ -20,5 +20,5 @@ ML과 백엔드가 같이 쓰는 feature 계산 라이브러리.
 
 ## 사용 방식
 
-두 저장소가 git 태그로 버전을 고정해 설치한다(예: `pip install git+https://github.com/Sentrix-Final/sentrix-features@v0.1.0`).
+두 저장소가 git 태그로 버전을 고정해 설치한다(예: `pip install git+https://github.com/seNNTRIX/sentrix-features@v0.1.0`).
 feature 정의를 바꾸면 버전을 올리고, 데이터셋·모델에 그 버전을 기록한다.
