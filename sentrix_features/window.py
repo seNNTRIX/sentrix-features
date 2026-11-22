@@ -9,7 +9,16 @@ class FeatureUnavailable(ValueError):
     pass
 
 
-def compute_window(metrics, spans, logs, start, end, baseline_start, baseline_end, ranking_columns, detection_columns):
+def validate_frame(frame, columns):
+    if not set(columns)<=set(frame.columns):
+        raise FeatureUnavailable('INVALID_CANONICAL_FRAME')
+    if frame['t'].isna().any() or not np.isfinite(frame['t'].to_numpy(dtype=float)).all():
+        raise FeatureUnavailable('INVALID_CANONICAL_TIME')
+    if not set(frame['service'])<=set(schema.CANDIDATES):
+        raise FeatureUnavailable('UNSUPPORTED_SERVICE')
+
+
+def prepare_metric_window(metrics, start, end, baseline_start, baseline_end):
     if schema.WINDOW_SECONDS != 30:
         raise FeatureUnavailable('INCOMPATIBLE_WINDOW_CONFIGURATION')
     times=(start,end,baseline_start,baseline_end)
@@ -18,36 +27,37 @@ def compute_window(metrics, spans, logs, start, end, baseline_start, baseline_en
     # Baseline is explicitly selected by the operator; never infer healthy status from recency.
     starts=list(range(int(baseline_start),int(baseline_end)-29,10))+[int(start)]
     windows=pd.DataFrame({'w_start':starts,'w_end':np.array(starts)+30})
-    for frame,columns in ((metrics,['t','service','signal','value']),
-                          (spans,['t','dur_s','service','parent_service','parent_dur_s','err','parent_err']),
-                          (logs,['t','service','err'])):
-        if not set(columns)<=set(frame.columns):
-            raise FeatureUnavailable('INVALID_CANONICAL_FRAME')
-        if frame['t'].isna().any() or not np.isfinite(frame['t'].to_numpy(dtype=float)).all():
-            raise FeatureUnavailable('INVALID_CANONICAL_TIME')
-        if not set(frame['service'])<=set(schema.CANDIDATES):
-            raise FeatureUnavailable('UNSUPPORTED_SERVICE')
+    validate_frame(metrics, ['t','service','signal','value'])
     # Metrics must have unique 5s samples. Never forward-fill Pod failure gaps.
     if metrics.duplicated(['t','service','signal']).any() or not set(metrics['signal'])<=set(schema.METRIC_SIGNALS):
         raise FeatureUnavailable('INVALID_METRIC_SERIES')
     if metrics['value'].isna().any() or not np.isfinite(metrics['value'].to_numpy(dtype=float)).all():
         raise FeatureUnavailable('INVALID_METRIC_VALUE')
-    if (metrics['value']<0).any() or (spans['dur_s']<0).any():
+    if (metrics['value']<0).any():
         raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
     stats=compute.metric_stats(metrics,windows)
     # Retain the training representation, while rejecting insufficient *observed* samples.
     for rec in stats.values():
         if any(0 < rec.get(sig+'_n',0) < 4 for sig in schema.METRIC_SIGNALS):
             raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
-    base=np.arange(len(windows))<len(windows)-1
-    feats,_,_=compute.node_features(windows,stats,*compute.span_stats(spans,windows),compute.log_stats(logs,windows),base)
-    current=feats[feats.meta_window==len(windows)-1]
     # All 11 candidate nodes are part of the frozen detector aggregation contract.
     for service in schema.CANDIDATES:
         for sig in ('cpu_cores','cpu_limit_ratio','mem_limit_ratio'):
             prior=[stats.get((i,service),{}).get(sig+'_n',0) for i in range(len(windows)-1)]
             if sum(n>=4 for n in prior)<4:
                 raise FeatureUnavailable('BASELINE_METRIC_COVERAGE_INSUFFICIENT')
+    return windows, stats
+
+
+def finish_window(metric_window, spans, logs, ranking_columns, detection_columns):
+    windows, stats = metric_window
+    validate_frame(spans, ['t','dur_s','service','parent_service','parent_dur_s','err','parent_err'])
+    validate_frame(logs, ['t','service','err'])
+    if (spans['dur_s']<0).any():
+        raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
+    base=np.arange(len(windows))<len(windows)-1
+    feats,_,_=compute.node_features(windows,stats,*compute.span_stats(spans,windows),compute.log_stats(logs,windows),base)
+    current=feats[feats.meta_window==len(windows)-1]
     if not set(ranking_columns)<=set(feats.columns):
         raise FeatureUnavailable('INCOMPATIBLE_FEATURE_SCHEMA')
     def value(x):
@@ -60,3 +70,8 @@ def compute_window(metrics, spans, logs, start, end, baseline_start, baseline_en
             raise FeatureUnavailable('INCOMPATIBLE_FEATURE_SCHEMA')
         detection[name]=value(current[col].max() if agg=='max' else current[col].mean())
     return {'featureSchemaVersion':FEATURE_VERSION,'nodes':nodes,'detection':detection}
+
+
+def compute_window(metrics, spans, logs, start, end, baseline_start, baseline_end, ranking_columns, detection_columns):
+    metric_window = prepare_metric_window(metrics, start, end, baseline_start, baseline_end)
+    return finish_window(metric_window, spans, logs, ranking_columns, detection_columns)
