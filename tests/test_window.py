@@ -5,7 +5,7 @@ import sys
 import unittest
 import numpy as np
 import pandas as pd
-from sentrix_features import compute_window, FeatureUnavailable
+from sentrix_features import compute_window, prepare_metric_window, FeatureUnavailable
 from sentrix_features.frozen.schema import CANDIDATES, METRIC_SIGNALS
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -65,8 +65,31 @@ class WindowTests(unittest.TestCase):
         m,s,l=frames()
         partial=m[~((m.service=='frontend')&(m.signal=='cpu_cores')&(m.t>=1310))]
         with self.assertRaisesRegex(FeatureUnavailable,'INSUFFICIENT_METRIC_SAMPLES'):self.build((partial,s,l))
+        with self.assertRaisesRegex(FeatureUnavailable,'INSUFFICIENT_METRIC_SAMPLES'):
+            self.build((m[m.t<1300],s,l))
         missing=m[~((m.service=='frontend')&(m.signal=='cpu_cores')&(m.t<1300))]
         with self.assertRaisesRegex(FeatureUnavailable,'BASELINE_METRIC_COVERAGE'):self.build((missing,s,l))
+
+    def test_sparse_reference_masks_only_the_affected_signal(self):
+        metrics, _, _ = frames()
+        remove = (metrics.service=='frontend') & (metrics.signal=='cpu_cores') & (metrics.t<1020)
+        _, stats = prepare_metric_window(metrics[~remove],1300,1330,1000,1300)
+        self.assertEqual(stats[(0,'frontend')]['cpu_cores_n'],2)
+        self.assertNotIn('cpu_cores_mean', stats[(0,'frontend')])
+        self.assertIn('mem_limit_ratio_mean', stats[(0,'frontend')])
+        self.assertIn('cpu_cores_mean', stats[(3,'frontend')])
+
+    def test_unknown_log_counts_as_traffic_but_masks_only_its_window_error_rate(self):
+        m,s,logs=frames()
+        original=self.build((m,s,logs))
+        logs.loc[logs.t==1300,'err']=np.nan
+        result=self.build((m,s,logs))
+        self.assertIsNone(result['detection']['f_log_err_rate__max'])
+        self.assertEqual(result['detection']['f_log_rate_lr__max'],original['detection']['f_log_rate_lr__max'])
+        logs.loc[logs.t==1300,'err']=1
+        logs.loc[logs.t==1000,'err']=np.nan
+        result=self.build((m,s,logs))
+        self.assertEqual(result['detection']['f_log_err_rate__max'],original['detection']['f_log_err_rate__max'])
 
     def test_gap_remains_missing_and_future_samples_never_in_baseline(self):
         m,s,l=frames();missing=m[~((m.service=='frontend')&(m.t>=1300))]

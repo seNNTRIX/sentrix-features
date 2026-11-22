@@ -35,11 +35,18 @@ def prepare_metric_window(metrics, start, end, baseline_start, baseline_end):
         raise FeatureUnavailable('INVALID_METRIC_VALUE')
     if (metrics['value']<0).any():
         raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
+    if not metrics['t'].between(start, end, inclusive='left').any():
+        raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
     stats=compute.metric_stats(metrics,windows)
     # Retain the training representation, while rejecting insufficient *observed* samples.
-    for rec in stats.values():
-        if any(0 < rec.get(sig+'_n',0) < 4 for sig in schema.METRIC_SIGNALS):
-            raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
+    for (window_index, _service), record in stats.items():
+        for signal in schema.METRIC_SIGNALS:
+            if 0 < record.get(signal + '_n', 0) < 4:
+                if window_index == len(windows) - 1:
+                    raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
+                # A sparse historical observation must not affect that signal's median or IQR.
+                for statistic in ('mean', 'max', 'std', 'slope'):
+                    record.pop(f'{signal}_{statistic}', None)
     # All 11 candidate nodes are part of the frozen detector aggregation contract.
     for service in schema.CANDIDATES:
         for sig in ('cpu_cores','cpu_limit_ratio','mem_limit_ratio'):
@@ -56,7 +63,21 @@ def finish_window(metric_window, spans, logs, ranking_columns, detection_columns
     if (spans['dur_s']<0).any():
         raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
     base=np.arange(len(windows))<len(windows)-1
-    feats,_,_=compute.node_features(windows,stats,*compute.span_stats(spans,windows),compute.log_stats(logs,windows),base)
+    if not logs['err'].dropna().isin([0, 1]).all():
+        raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
+    unknown = logs['err'].isna()
+    if unknown.any():
+        # Preserve counts for every line. Mask the error rate of each affected window
+        # before computing any baseline, relative features, or detector aggregates.
+        log_stats = compute.log_stats(logs.assign(err=logs['err'].fillna(0)), windows)
+        for service, group in logs[unknown].groupby('service'):
+            times = np.sort(group['t'].to_numpy())
+            affected = np.searchsorted(times, windows.w_end) > np.searchsorted(times, windows.w_start)
+            for index in np.flatnonzero(affected):
+                log_stats[(index, service)]['log_err_rate'] = np.nan
+    else:
+        log_stats = compute.log_stats(logs, windows)
+    feats,_,_=compute.node_features(windows,stats,*compute.span_stats(spans,windows),log_stats,base)
     current=feats[feats.meta_window==len(windows)-1]
     if not set(ranking_columns)<=set(feats.columns):
         raise FeatureUnavailable('INCOMPATIBLE_FEATURE_SCHEMA')
