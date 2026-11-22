@@ -1,8 +1,5 @@
 __pycache__/
 *.pyc
-.venv/
-.env
-node_modules/
-dist/
+*.egg-info/
 build/
-.DS_Store
+.venv/

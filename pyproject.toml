@@ -1,0 +1,13 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sentrix-features"
+version = "0.1.0"
+description = "Frozen SentriX model feature computation"
+requires-python = ">=3.11"
+dependencies = ["numpy>=1.26,<2", "pandas==2.2.3"]
+
+[tool.setuptools.package-data]
+"sentrix_features.frozen" = ["provenance.json"]

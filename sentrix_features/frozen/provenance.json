@@ -1,0 +1,9 @@
+{
+  "repository": "seNNTRIX/sentrix-ml",
+  "commit": "2368513b4e221d8e077d6812f5c6b37eebdfc186",
+  "files": {
+    "compute.py": "1661a9f1dcc731472f47bff91b981f1e366bf5967d89b4c5b7d2ceebc053cb34",
+    "schema.py": "4d39c8850bbc1d98b6d76561cef5f65eae8f5c8a8a97baf64738e04e7cc28234"
+  },
+  "adaptation": "compute.py import path only; schema WINDOW_SECONDS pinned to30 by wrapper"
+}
