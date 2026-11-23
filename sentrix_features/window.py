@@ -56,7 +56,10 @@ def prepare_metric_window(metrics, start, end, baseline_start, baseline_end):
     return windows, stats
 
 
-def finish_window(metric_window, spans, logs, ranking_columns, detection_columns):
+def finish_window(metric_window, spans, logs, ranking_columns, detection_columns, return_edges=False):
+    """Features of the last (current) window. return_edges adds the per-edge client-side statistics used by the
+    frozen statistical edge score (sentrix-ml evaluation/edge_rank.py): current calls/err/p90 and the median
+    of p90 and err over the baseline windows, for edges with a finite baseline p90."""
     windows, stats = metric_window
     validate_frame(spans, ['t','dur_s','service','parent_service','parent_dur_s','err','parent_err'])
     validate_frame(logs, ['t','service','err'])
@@ -77,7 +80,7 @@ def finish_window(metric_window, spans, logs, ranking_columns, detection_columns
                 log_stats[(index, service)]['log_err_rate'] = np.nan
     else:
         log_stats = compute.log_stats(logs, windows)
-    feats,_,_=compute.node_features(windows,stats,*compute.span_stats(spans,windows),log_stats,base)
+    feats,edge_keys,edge_arr=compute.node_features(windows,stats,*compute.span_stats(spans,windows),log_stats,base)
     current=feats[feats.meta_window==len(windows)-1]
     if not set(ranking_columns)<=set(feats.columns):
         raise FeatureUnavailable('INCOMPATIBLE_FEATURE_SCHEMA')
@@ -90,7 +93,20 @@ def finish_window(metric_window, spans, logs, ranking_columns, detection_columns
         if col not in current or agg not in ('max','mean'):
             raise FeatureUnavailable('INCOMPATIBLE_FEATURE_SCHEMA')
         detection[name]=value(current[col].max() if agg=='max' else current[col].mean())
-    return {'featureSchemaVersion':FEATURE_VERSION,'nodes':nodes,'detection':detection}
+    result={'featureSchemaVersion':FEATURE_VERSION,'nodes':nodes,'detection':detection}
+    if return_edges:
+        edges=[]
+        for src,dst in edge_keys:
+            arr=edge_arr[(src,dst)]
+            with np.errstate(all='ignore'):
+                base_p90=np.nanmedian(arr['p90'][base]) if np.isfinite(arr['p90'][base]).any() else np.nan
+                base_err=np.nanmedian(arr['err'][base]) if np.isfinite(arr['err'][base]).any() else np.nan
+            if not np.isfinite(base_p90):
+                continue
+            edges.append({'source':src,'target':dst,'calls':value(arr['calls'][-1]),'err':value(arr['err'][-1]),
+                          'p90':value(arr['p90'][-1]),'base_p90':value(base_p90),'base_err':value(base_err)})
+        result['edges']=edges
+    return result
 
 
 def compute_window(metrics, spans, logs, start, end, baseline_start, baseline_end, ranking_columns, detection_columns):

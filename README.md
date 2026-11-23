@@ -34,3 +34,11 @@ compute.py의 import 경로만 패키지 내부로 변경했다. 원본 파일 �
 5개 테스트가 원본 학습 함수 결과와18개·58개 모든 특징을 대조하고,
 기준선 결측·부분 표본·미래 데이터·미수집0대체 방지·중복/알 수 없는 서비스를 검증한다.
 온라인 저장소 조회는 모델 서버 telemetry.py가 담당한다.
+
+
+## 호출 경로 통계 (2026-11-23)
+
+`finish_window(..., return_edges=True)`는 결과에 `edges`를 추가한다. 평소(기준) 구간에서 client p90이 관측된
+호출 경로마다 현재 구간의 `calls`, `err`, `p90`과 기준 구간 p90·err 중앙값(`base_p90`, `base_err`)이다.
+값은 고정 `compute.node_features`의 edge 배열 그대로이며, sentrix-ml `evaluation/edge_rank.py`의 기준과 같다.
+기본값(`return_edges=False`)의 결과는 바뀌지 않는다.

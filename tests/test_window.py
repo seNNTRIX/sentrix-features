@@ -51,6 +51,20 @@ class WindowTests(unittest.TestCase):
                 if np.isnan(expected):self.assertIsNone(result['nodes'][svc][c])
                 else:self.assertAlmostEqual(result['nodes'][svc][c],expected)
 
+    def test_edges_match_training_edge_statistics(self):
+        from sentrix_features import finish_window
+        m,s,l=frames()
+        result=finish_window(prepare_metric_window(m,1300,1330,1000,1300),s,l,self.rank,self.det,return_edges=True)
+        self.assertEqual(result['nodes'],self.build((m,s,l))['nodes'])
+        starts=list(range(1000,1271,10))+[1300]
+        w=pd.DataFrame({'w_start':starts,'w_end':np.array(starts)+30})
+        _,keys,arr=training.node_features(w,training.metric_stats(m,w),*training.span_stats(s,w),training.log_stats(l,w),np.arange(len(w))<len(w)-1)
+        self.assertEqual([(e['source'],e['target']) for e in result['edges']],[k for k in keys if np.isfinite(arr[k]['p90'][:-1]).any()])
+        edge=result['edges'][0]
+        self.assertAlmostEqual(edge['p90'],arr[keys[0]]['p90'][-1])
+        self.assertAlmostEqual(edge['base_p90'],float(np.nanmedian(arr[keys[0]]['p90'][:-1])))
+        self.assertNotIn('edges',self.build((m,s,l)))
+
     def test_source_provenance_has_only_import_change(self):
         root=ROOT/'sentrix-features/sentrix_features/frozen'
         provenance=json.loads((root/'provenance.json').read_text())
