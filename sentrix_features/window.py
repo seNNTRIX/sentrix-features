@@ -9,6 +9,12 @@ class FeatureUnavailable(ValueError):
     pass
 
 
+class InsufficientMetricSamples(FeatureUnavailable):
+    def __init__(self, counts):
+        super().__init__('INSUFFICIENT_METRIC_SAMPLES')
+        self.counts = counts
+
+
 def validate_frame(frame, columns):
     if not set(columns)<=set(frame.columns):
         raise FeatureUnavailable('INVALID_CANONICAL_FRAME')
@@ -36,17 +42,21 @@ def prepare_metric_window(metrics, start, end, baseline_start, baseline_end):
     if (metrics['value']<0).any():
         raise FeatureUnavailable('INVALID_CANONICAL_VALUE')
     if not metrics['t'].between(start, end, inclusive='left').any():
-        raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
+        raise InsufficientMetricSamples({})
     stats=compute.metric_stats(metrics,windows)
     # Retain the training representation, while rejecting insufficient *observed* samples.
-    for (window_index, _service), record in stats.items():
+    sparse = {}
+    for (window_index, service), record in stats.items():
         for signal in schema.METRIC_SIGNALS:
             if 0 < record.get(signal + '_n', 0) < 4:
                 if window_index == len(windows) - 1:
-                    raise FeatureUnavailable('INSUFFICIENT_METRIC_SAMPLES')
+                    sparse.setdefault(service, {})[signal] = record[signal + '_n']
+                    continue
                 # A sparse historical observation must not affect that signal's median or IQR.
                 for statistic in ('mean', 'max', 'std', 'slope'):
                     record.pop(f'{signal}_{statistic}', None)
+    if sparse:
+        raise InsufficientMetricSamples(sparse)
     # All 11 candidate nodes are part of the frozen detector aggregation contract.
     for service in schema.CANDIDATES:
         for sig in ('cpu_cores','cpu_limit_ratio','mem_limit_ratio'):

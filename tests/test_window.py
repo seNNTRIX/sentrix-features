@@ -78,7 +78,9 @@ class WindowTests(unittest.TestCase):
     def test_partial_sample_and_baseline_coverage_rejected(self):
         m,s,l=frames()
         partial=m[~((m.service=='frontend')&(m.signal=='cpu_cores')&(m.t>=1310))]
-        with self.assertRaisesRegex(FeatureUnavailable,'INSUFFICIENT_METRIC_SAMPLES'):self.build((partial,s,l))
+        with self.assertRaisesRegex(FeatureUnavailable,'INSUFFICIENT_METRIC_SAMPLES') as error:
+            self.build((partial,s,l))
+        self.assertEqual(error.exception.counts, {'frontend': {'cpu_cores': 2}})
         with self.assertRaisesRegex(FeatureUnavailable,'INSUFFICIENT_METRIC_SAMPLES'):
             self.build((m[m.t<1300],s,l))
         missing=m[~((m.service=='frontend')&(m.signal=='cpu_cores')&(m.t<1300))]
